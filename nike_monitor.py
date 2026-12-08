@@ -5,7 +5,7 @@ import requests
 from bs4 import BeautifulSoup
 
 PRODUCT_URL = "https://www.nike.com/t/lunar-force-1-mens-winterized-duckboots-pE1lITj4/DZ5320-002"
-TARGET_SIZES = ["13", "14"]
+TARGET_SIZES = ["9", "13", "14"]
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
 
 HEADERS = {
