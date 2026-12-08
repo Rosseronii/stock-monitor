@@ -5,7 +5,7 @@ import requests
 from bs4 import BeautifulSoup
 
 PRODUCT_URL = "https://www.nike.com/t/lunar-force-1-mens-winterized-duckboots-pE1lITj4/DZ5320-002"
-TARGET_SIZES = ["9", "13", "14"]
+TARGET_SIZES = ["9"]  # Change back to ["13", "14"] 
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
 
 HEADERS = {
@@ -24,11 +24,12 @@ def send_discord_alert(available_sizes):
     print(f"[ALERT] Sizes in stock: {sizes_str}")
 
     if not DISCORD_WEBHOOK_URL:
-        print("DISCORD_WEBHOOK_URL is not set; skipping Discord post.")
+        print("ERROR: DISCORD_WEBHOOK_URL secret is empty or missing!")
         return
 
     resp = requests.post(DISCORD_WEBHOOK_URL, json={"content": message}, timeout=15)
     resp.raise_for_status()
+    print("Discord webhook notification sent successfully.")
 
 
 def check_stock():
@@ -38,27 +39,57 @@ def check_stock():
 
     next_data_script = soup.find("script", id="__NEXT_DATA__")
     if not next_data_script or not next_data_script.string:
-        print("Could not locate __NEXT_DATA__ (possible bot block or page change).")
+        print("Could not locate __NEXT_DATA__ (possible bot block or layout change).")
         return []
 
     data = json.loads(next_data_script.string)
-    available_targets = []
 
-    def find_skus(obj):
+    id_to_size = {}
+    id_to_available = {}
+    direct_stock = {}
+
+    def walk(obj):
         if isinstance(obj, dict):
-            size = str(obj.get("nikeSize") or obj.get("localizedSize") or "")
-            is_available = obj.get("available")
+            size = str(obj.get("nikeSize") or obj.get("localizedSize") or "").strip()
+            gtin = str(obj.get("gtin") or "").strip()
+            sku_id = str(obj.get("skuId") or obj.get("id") or "").strip()
+            avail = obj.get("available")
 
-            if size in TARGET_SIZES and is_available is True and size not in available_targets:
-                available_targets.append(size)
+            # Map GTIN / SKU ID -> size
+            if size:
+                if gtin:
+                    id_to_size[gtin] = size
+                if sku_id:
+                    id_to_size[sku_id] = size
+
+            # Map GTIN / SKU ID -> availability boolean
+            if isinstance(avail, bool):
+                if gtin:
+                    id_to_available[gtin] = avail
+                if sku_id:
+                    id_to_available[sku_id] = avail
+                if size:
+                    direct_stock[size] = avail
 
             for value in obj.values():
-                find_skus(value)
+                walk(value)
         elif isinstance(obj, list):
             for item in obj:
-                find_skus(item)
+                walk(item)
 
-    find_skus(data)
+    walk(data)
+
+    # Combine mapped IDs with any direct matches
+    size_status = dict(direct_stock)
+    for key, size in id_to_size.items():
+        if key in id_to_available:
+            size_status[size] = id_to_available[key]
+
+    print(f"Parsed size map from Nike: {size_status}")
+
+    available_targets = [
+        s for s in TARGET_SIZES if size_status.get(s) is True
+    ]
     return available_targets
 
 
