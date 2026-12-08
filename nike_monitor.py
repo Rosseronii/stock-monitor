@@ -34,7 +34,7 @@ def send_discord_alert(available_sizes):
 
 
 def check_via_nike_api():
-    """Fetch SKUs from product_feed and query deliver/available_gtins/v3 by GTIN."""
+    """Fetch SKUs from product_feed and query deliver/available_gtins/v3 by style color."""
     feed_url = (
         "https://api.nike.com/product_feed/threads/v2"
         "?filter=marketplace(US)&filter=language(en)&filter=channelId(d9a5bc42-4b9c-4976-858a-f159cf99c647)"
@@ -60,16 +60,15 @@ def check_via_nike_api():
     if not gtin_to_size:
         return {}
 
-    # Query Nike's dedicated GTIN availability endpoint
-    gtins_param = ",".join(gtin_to_size.keys())
+    # This endpoint filters by style color and merch group, not by a GTIN list
     avail_url = (
         "https://api.nike.com/deliver/available_gtins/v3"
-        f"?filter=marketplace(US)&filter=language(en)&filter=channelId(d9a5bc42-4b9c-4976-858a-f159cf99c647)"
-        f"&filter=gtin({gtins_param})"
+        f"?filter=styleColor({STYLE_COLOR})&filter=merchGroup(US)"
     )
     avail_resp = requests.get(avail_url, impersonate="chrome", timeout=20)
     print(f"Nike available_gtins/v3 status: {avail_resp.status_code}")
     if avail_resp.status_code != 200:
+        print(f"Response body: {avail_resp.text[:500]}")
         return {}
 
     avail_data = avail_resp.json()
@@ -78,7 +77,8 @@ def check_via_nike_api():
     for item in avail_data.get("objects", []):
         gtin = str(item.get("gtin") or "").strip()
         level = str(item.get("level") or "").upper()
-        if gtin in gtin_to_size and level and level != "OOS":
+        in_stock = item.get("available", True) and level and level != "OOS"
+        if gtin in gtin_to_size and in_stock:
             size_status[gtin_to_size[gtin]] = True
 
     return size_status
@@ -96,23 +96,25 @@ def check_via_browser():
             viewport={"width": 1280, "height": 900},
         )
         page = context.new_page()
-        page.goto(PRODUCT_URL, wait_until="domcontentloaded", timeout=30000)
-        page.wait_for_timeout(4000)
+        response = page.goto(PRODUCT_URL, wait_until="domcontentloaded", timeout=30000)
 
-        # Nike renders size selector inputs/labels with text like "M 9 / W 10.5"
-        inputs = page.locator("input[name='skuAndSize']")
-        count = inputs.count()
-        print(f"Found {count} size inputs in DOM.")
+        # Nike renders each size as a grid item holding an input and a "M 9 / W 10.5" label
+        items = page.locator("[data-testid='pdp-grid-selector-item']")
+        try:
+            items.first.wait_for(state="attached", timeout=15000)
+        except Exception:
+            status = response.status if response else "none"
+            print(f"No size grid. HTTP {status}, page title: {page.title()!r}")
+        count = items.count()
+        print(f"Found {count} sizes in DOM.")
 
         for i in range(count):
-            inp = inputs.nth(i)
-            is_disabled = inp.is_disabled()
-            inp_id = inp.get_attribute("id") or ""
-            label_text = ""
-            if inp_id:
-                lbl = page.locator(f"label[for='{inp_id}']")
-                if lbl.count() > 0:
-                    label_text = lbl.first.inner_text().strip()
+            item = items.nth(i)
+            inp = item.locator("input")
+            is_disabled = "disabled" in (item.get_attribute("class") or "") or (
+                inp.count() > 0 and inp.first.is_disabled()
+            )
+            label_text = item.inner_text().strip()
 
             # Extract Men's size from "M 9 / W 10.5" or "9"
             match = re.search(r"\bM\s*(\d+(?:\.\d+)?)\b", label_text) or re.match(
@@ -146,6 +148,11 @@ def main():
                 sys.exit(1)
 
     print(f"Final size map: {size_status}")
+
+    # An empty map means the check itself failed, which is not the same as sold out
+    if not size_status:
+        print("ERROR: could not read stock from the API or the browser.")
+        sys.exit(1)
 
     available_targets = [
         s for s in TARGET_SIZES if size_status.get(s) is True
