@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 
 STYLE_COLOR = "DZ5320-002"
 PRODUCT_URL = "https://www.nike.com/t/lunar-force-1-mens-winterized-duckboots-pE1lITj4/DZ5320-002"
-TARGET_SIZES = ["9"]  # Change back to ["13", "14"] once Discord test passes
+TARGET_SIZES = ["13", "14"]  # Change back to ["13", "14"] once Discord test passes
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
 
 
